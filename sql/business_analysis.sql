@@ -109,3 +109,191 @@ SELECT
 FROM orders
 GROUP BY order_status
 ORDER BY total_orders DESC;
+
+
+-- ============================================================
+-- 3. BRANCH PERFORMANCE ANALYSIS
+-- ============================================================
+
+-- Evaluate each branch using order volume, delivery rate,
+-- net sales, gross profit and average order value.
+
+WITH branch_order_status AS (
+    SELECT
+        store_id,
+        COUNT(*) AS total_orders,
+        SUM(CASE
+            WHEN order_status = 'Delivered' THEN 1
+            ELSE 0
+        END) AS delivered_orders
+    FROM orders
+    GROUP BY store_id
+),
+
+order_level_sales AS (
+    SELECT
+        o.order_id,
+        o.store_id,
+        o.discount_amount,
+        SUM(oi.quantity * oi.unit_price) AS gross_sales,
+        SUM(oi.quantity * oi.unit_cost) AS cogs
+    FROM orders o
+    INNER JOIN order_items oi
+        ON o.order_id = oi.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY
+        o.order_id,
+        o.store_id,
+        o.discount_amount
+),
+
+branch_financials AS (
+    SELECT
+        store_id,
+        COUNT(*) AS delivered_orders,
+        SUM(gross_sales) AS gross_sales,
+        SUM(discount_amount) AS discounts,
+        SUM(gross_sales - discount_amount) AS net_sales,
+        SUM(cogs) AS cogs,
+        SUM(gross_sales - discount_amount - cogs) AS gross_profit
+    FROM order_level_sales
+    GROUP BY store_id
+)
+
+SELECT
+    s.store_name,
+    bos.total_orders,
+    bos.delivered_orders,
+
+    ROUND(
+        bos.delivered_orders * 100.0 /
+        NULLIF(bos.total_orders, 0),
+        2
+    ) AS delivery_rate,
+
+    ROUND(bf.net_sales, 2) AS net_sales,
+    ROUND(bf.cogs, 2) AS cost_of_goods_sold,
+    ROUND(bf.gross_profit, 2) AS gross_profit,
+
+    ROUND(
+        bf.gross_profit * 100.0 /
+        NULLIF(bf.net_sales, 0),
+        2
+    ) AS gross_profit_margin,
+
+    ROUND(
+        bf.net_sales /
+        NULLIF(bf.delivered_orders, 0),
+        2
+    ) AS net_average_order_value
+
+FROM stores s
+INNER JOIN branch_order_status bos
+    ON s.store_id = bos.store_id
+LEFT JOIN branch_financials bf
+    ON s.store_id = bf.store_id
+
+ORDER BY bf.net_sales DESC;
+
+
+-- ============================================================
+-- 4. PRODUCT CATEGORY PROFITABILITY
+-- ============================================================
+
+-- Compare product categories using units sold,
+-- revenue, cost, gross profit and gross profit margin.
+-- These calculations are before order-level discounts.
+
+SELECT
+    p.category,
+
+    SUM(oi.quantity) AS units_sold,
+
+    ROUND(
+        SUM(oi.quantity * oi.unit_price),
+        2
+    ) AS gross_revenue,
+
+    ROUND(
+        SUM(oi.quantity * oi.unit_cost),
+        2
+    ) AS cost_of_goods_sold,
+
+    ROUND(
+        SUM(oi.quantity * (oi.unit_price - oi.unit_cost)),
+        2
+    ) AS gross_profit,
+
+    ROUND(
+        SUM(oi.quantity * (oi.unit_price - oi.unit_cost))
+        * 100.0 /
+        NULLIF(SUM(oi.quantity * oi.unit_price), 0),
+        2
+    ) AS gross_profit_margin
+
+FROM order_items oi
+INNER JOIN orders o
+    ON oi.order_id = o.order_id
+INNER JOIN products p
+    ON oi.product_id = p.product_id
+
+WHERE o.order_status = 'Delivered'
+
+GROUP BY p.category
+ORDER BY gross_revenue DESC;
+
+
+-- ============================================================
+-- 5. CUSTOMER SEGMENT PERFORMANCE
+-- ============================================================
+
+-- Compare customer segments by customer count,
+-- delivered orders, net sales and average order value.
+-- Order-level sales are calculated before joining to
+-- customer records to prevent discount duplication.
+
+WITH order_level_sales AS (
+    SELECT
+        o.order_id,
+        o.customer_id,
+        o.discount_amount,
+        SUM(oi.quantity * oi.unit_price) AS gross_sales
+    FROM orders o
+    INNER JOIN order_items oi
+        ON o.order_id = oi.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY
+        o.order_id,
+        o.customer_id,
+        o.discount_amount
+)
+
+SELECT
+    c.customer_segment,
+
+    COUNT(DISTINCT c.customer_id) AS total_customers,
+
+    COUNT(DISTINCT ols.order_id) AS delivered_orders,
+
+    ROUND(SUM(ols.gross_sales), 2) AS gross_sales,
+
+    ROUND(SUM(ols.discount_amount), 2) AS total_discounts,
+
+    ROUND(
+        SUM(ols.gross_sales) - SUM(ols.discount_amount),
+        2
+    ) AS net_sales,
+
+    ROUND(
+        (
+            SUM(ols.gross_sales) - SUM(ols.discount_amount)
+        ) / NULLIF(COUNT(DISTINCT ols.order_id), 0),
+        2
+    ) AS net_average_order_value
+
+FROM customers c
+INNER JOIN order_level_sales ols
+    ON c.customer_id = ols.customer_id
+
+GROUP BY c.customer_segment
+ORDER BY net_sales DESC;
