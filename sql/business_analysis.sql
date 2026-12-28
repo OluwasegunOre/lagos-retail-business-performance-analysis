@@ -397,3 +397,160 @@ FROM channel_sales
 GROUP BY sales_channel
 ORDER BY gross_sales DESC;
 
+
+-- ============================================================
+-- 9. DISCOUNT ANALYSIS
+-- ============================================================
+
+-- Evaluate the effect of discounts on delivered sales
+-- and gross profit.
+-- Discounts are stored at order level and counted once.
+
+WITH order_level_sales AS (
+    SELECT
+        o.order_id,
+        o.discount_amount,
+        SUM(oi.quantity * oi.unit_price) AS gross_sales,
+        SUM(oi.quantity * oi.unit_cost) AS cogs
+    FROM orders o
+    INNER JOIN order_items oi
+        ON o.order_id = oi.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY
+        o.order_id,
+        o.discount_amount
+)
+
+SELECT
+    CASE
+        WHEN discount_amount > 0 THEN 'Discounted'
+        ELSE 'No Discount'
+    END AS discount_category,
+
+    COUNT(*) AS delivered_orders,
+
+    ROUND(SUM(gross_sales), 2) AS gross_sales,
+
+    ROUND(SUM(discount_amount), 2) AS total_discounts,
+
+    ROUND(
+        SUM(gross_sales) - SUM(discount_amount),
+        2
+    ) AS net_sales,
+
+    ROUND(
+        SUM(gross_sales)
+        - SUM(discount_amount)
+        - SUM(cogs),
+        2
+    ) AS gross_profit_after_discount,
+
+    ROUND(
+        (
+            SUM(gross_sales)
+            - SUM(discount_amount)
+            - SUM(cogs)
+        ) * 100.0 /
+        NULLIF(SUM(gross_sales) - SUM(discount_amount), 0),
+        2
+    ) AS gross_profit_margin
+
+FROM order_level_sales
+GROUP BY discount_category
+ORDER BY net_sales DESC;
+
+
+-- ============================================================
+-- 10. PAYMENT ANALYSIS
+-- ============================================================
+
+-- Examine payment transaction status, volume and value.
+-- Note that payment transactions are not necessarily
+-- equivalent to unique orders.
+
+SELECT
+    payment_status,
+    COUNT(*) AS total_transactions,
+    COUNT(DISTINCT order_id) AS unique_orders,
+    ROUND(SUM(amount), 2) AS total_payment_amount
+
+FROM payments
+GROUP BY payment_status
+ORDER BY total_transactions DESC;
+
+
+-- ============================================================
+-- 11. PRODUCT RETURNS ANALYSIS
+-- ============================================================
+
+-- Examine returns by status, including return records,
+-- returned units and recorded refund amounts.
+-- Recorded refund amounts are not proof of refunds paid.
+
+SELECT
+    return_status,
+    COUNT(*) AS return_records,
+    SUM(quantity_returned) AS units_returned,
+    ROUND(SUM(refund_amount), 2) AS recorded_refund_amount
+
+FROM returns
+GROUP BY return_status
+ORDER BY return_records DESC;
+
+
+-- ============================================================
+-- 12. SALES REPRESENTATIVE PERFORMANCE
+-- ============================================================
+
+-- Evaluate sales representatives using delivered orders,
+-- revenue, cost, gross profit and profit margin.
+
+WITH order_level_sales AS (
+    SELECT
+        o.order_id,
+        o.sales_rep_id,
+        SUM(oi.quantity * oi.unit_price) AS gross_sales,
+        SUM(oi.quantity * oi.unit_cost) AS cogs
+    FROM orders o
+    INNER JOIN order_items oi
+        ON o.order_id = oi.order_id
+    WHERE o.order_status = 'Delivered'
+      AND o.sales_rep_id IS NOT NULL
+    GROUP BY
+        o.order_id,
+        o.sales_rep_id
+),
+
+rep_performance AS (
+    SELECT
+        sales_rep_id,
+        COUNT(*) AS delivered_orders,
+        SUM(gross_sales) AS gross_sales,
+        SUM(cogs) AS cogs,
+        SUM(gross_sales - cogs) AS gross_profit
+    FROM order_level_sales
+    GROUP BY sales_rep_id
+)
+
+SELECT
+    CONCAT(e.first_name, ' ', e.last_name) AS sales_representative,
+
+    rp.delivered_orders,
+
+    ROUND(rp.gross_sales, 2) AS gross_sales,
+
+    ROUND(rp.cogs, 2) AS cost_of_goods_sold,
+
+    ROUND(rp.gross_profit, 2) AS gross_profit,
+
+    ROUND(
+        rp.gross_profit * 100.0 /
+        NULLIF(rp.gross_sales, 0),
+        2
+    ) AS gross_profit_margin
+
+FROM rep_performance rp
+INNER JOIN employees e
+    ON rp.sales_rep_id = e.employee_id
+
+ORDER BY rp.gross_profit DESC;
