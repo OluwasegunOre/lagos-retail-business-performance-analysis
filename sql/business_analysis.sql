@@ -297,3 +297,103 @@ INNER JOIN order_level_sales ols
 
 GROUP BY c.customer_segment
 ORDER BY net_sales DESC;
+
+
+-- ============================================================
+-- 6. MONTHLY SALES PERFORMANCE
+-- ============================================================
+
+-- Analyse monthly revenue, delivered orders and average
+-- order value to identify sales trends.
+
+WITH monthly_sales AS (
+    SELECT
+        YEAR(o.order_date) AS sales_year,
+        MONTH(o.order_date) AS sales_month,
+        COUNT(DISTINCT o.order_id) AS delivered_orders,
+        SUM(oi.quantity * oi.unit_price) AS gross_sales
+    FROM orders o
+    INNER JOIN order_items oi
+        ON o.order_id = oi.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY
+        YEAR(o.order_date),
+        MONTH(o.order_date)
+)
+
+SELECT
+    sales_year,
+    sales_month,
+    delivered_orders,
+    ROUND(gross_sales, 2) AS gross_sales,
+    ROUND(
+        gross_sales / NULLIF(delivered_orders, 0),
+        2
+    ) AS average_order_value
+FROM monthly_sales
+ORDER BY sales_year, sales_month;
+
+
+-- ============================================================
+-- 7. YEAR-ON-YEAR SALES COMPARISON
+-- ============================================================
+
+-- Compare annual delivered sales and order volume.
+
+WITH yearly_sales AS (
+    SELECT
+        YEAR(o.order_date) AS sales_year,
+        COUNT(DISTINCT o.order_id) AS delivered_orders,
+        SUM(oi.quantity * oi.unit_price) AS gross_sales
+    FROM orders o
+    INNER JOIN order_items oi
+        ON o.order_id = oi.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY YEAR(o.order_date)
+)
+
+SELECT
+    sales_year,
+    delivered_orders,
+    ROUND(gross_sales, 2) AS gross_sales,
+    ROUND(
+        gross_sales / NULLIF(delivered_orders, 0),
+        2
+    ) AS average_order_value
+FROM yearly_sales
+ORDER BY sales_year;
+
+
+-- ============================================================
+-- 8. SALES CHANNEL PERFORMANCE
+-- ============================================================
+
+-- Compare sales channels using delivered orders,
+-- gross revenue and average order value.
+
+WITH channel_sales AS (
+    SELECT
+        o.order_id,
+        o.sales_channel,
+        SUM(oi.quantity * oi.unit_price) AS gross_sales
+    FROM orders o
+    INNER JOIN order_items oi
+        ON o.order_id = oi.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY
+        o.order_id,
+        o.sales_channel
+)
+
+SELECT
+    sales_channel,
+    COUNT(*) AS delivered_orders,
+    ROUND(SUM(gross_sales), 2) AS gross_sales,
+    ROUND(
+        SUM(gross_sales) / NULLIF(COUNT(*), 0),
+        2
+    ) AS average_order_value
+FROM channel_sales
+GROUP BY sales_channel
+ORDER BY gross_sales DESC;
+
